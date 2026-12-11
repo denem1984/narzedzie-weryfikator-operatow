@@ -3215,6 +3215,7 @@ window.dcf = dcf;
 dcf.init();
 dcf.clearData();</script>
 <script id="ksp-integrated-script">
+
 const ksp=(()=>{
 const $=id=>document.getElementById(id);
 const esc=s=>String(s==null?'':s).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
@@ -3226,8 +3227,8 @@ const TH='p-2 border-b border-slate-700',THEAD='bg-slate-900 text-slate-400 uppe
 const H3=(i,t,sub)=>`<h3 class="text-lg font-bold text-white flex items-center gap-2"><span>${i}</span> ${t}</h3>${sub?`<p class="text-xs text-slate-400">${sub}</p>`:''}`;
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
 const sc=f=>String(f.sc||'').split(',').map(x=>x.trim()).filter(Boolean);
-const ft=(name,w,s,subj,max,min)=>({name,w,sc:s,subj,max,min,custom:false,cv:0});
-const mkSeg=()=>({name:'',area:0,eff:0,offerK:0,mode:'features',manual:0,contractUnit:'m2m',mktMin:0,mktMax:0,comps:[],feats:[]});
+let FID=1;const ft=(name,w,s,subj,max,min)=>({id:FID++,name,w,sc:s,subj,max,min,custom:false,cv:0});
+const mkSeg=()=>({name:'',area:0,eff:0,offerK:0,mode:'features',order:'best',manual:0,contractUnit:'m2m',mktMin:0,mktMax:0,comps:[],feats:[]});
 const def=()=>({date:'',tr:{type:'percent',period:'month',value:0,method:'linear'},tp:{type:'percent',period:'month',value:0,method:'linear'},round:true,vround:1,
  segs:[mkSeg()],costs:[],corr:[],capMode:'arith',capManual:0,dr:0,g:0,tx:[],notes:'',
  op:{rate:0,pdb:0,edb:0,wo:0,don:0,cap:0,val:0}});
@@ -3242,20 +3243,24 @@ function calc(){
  if(!S.date)ck('warn','Brak daty wyceny – korekta czasowa cen i czynszów jest pomijana (§ 5 ust. 3 rozp.).');
  S.segs.forEach((sg,si)=>{
   const k=N(sg.offerK)||1,nm=sg.name||('Segment '+(si+1));
-  const rows=sg.comps.map(c=>{const a=N(c.area),rt=N(c.rent),u=a>0?rt/a:0,m=getCalendarMonthDifference(c.date,S.date),dd=window.__trendDays||0;return{c,u,m,dd,adj:u>0?tadj(u*(c.kind==='offer'?k:1),m,S.tr):0,ok:!!c.sel&&a>0&&rt>0};});
+  const rows=sg.comps.map(c=>{const a=N(c.area),rt=N(c.rent),ru=c.ru||'total',u=ru==='m2m'?rt:ru==='m2y'?rt/12:(a>0?(ru==='totalY'?rt/12/a:rt/a):0),m=getCalendarMonthDifference(c.date,S.date),dd=window.__trendDays||0;return{c,u,m,dd,adj:u>0?tadj(u*(c.kind==='offer'?k:1),m,S.tr):0,ok:!!c.sel&&u>0};});
   const v=rows.filter(x=>x.ok),vals=v.map(x=>x.adj),n=vals.length;
   let cmin=n?Math.min(...vals):0,cmax=n?Math.max(...vals):0,cm=n?vals.reduce((a,b)=>a+b,0)/n:0;
   cmin=r2(cmin);cmax=r2(cmax);cm=r2(cm);
-  const iMin=v.find(x=>r2(x.adj)===cmin),iMax=v.find(x=>r2(x.adj)===cmax);
+  if(sg.mode==='pairs'){const al=rows.filter(x=>x.u>0).map(x=>x.adj);if(al.length){cmin=r2(Math.min(...al));cmax=r2(Math.max(...al));cm=r2(al.reduce((a,b)=>a+b,0)/al.length);}}
+  const pool=sg.mode==='pairs'?rows.filter(x=>x.u>0):v,iMin=pool.find(x=>r2(x.adj)===cmin),iMax=pool.find(x=>r2(x.adj)===cmax);
+  const op=(f,p)=>(sg.order==='best'?sc(f).length+1-p:p);
   const uMin=cm>0?cmin/cm:0,uMax=cm>0?cmax/cm:0;
   let sU=0,sx=0,sn=0,sw=0,smn=0,smx=0;
-  const fs=sg.feats.map(f=>{const q=sc(f).length,w=N(f.w)/100;sw+=N(f.w);const mn=w*uMin,mx=w*uMax,at=p=>q>1?mn+(clamp(p,1,q)-1)/(q-1)*(mx-mn):mn;const auto=at(f.subj),u=f.custom?N(f.cv):auto;sU+=u;sx+=at(f.max);sn+=at(f.min);smn+=mn;smx+=mx;return{mn,mx,u,auto};});
+  const fs=sg.feats.map(f=>{const q=sc(f).length,w=N(f.w)/100;sw+=N(f.w);const mn=w*uMin,mx=w*uMax,at=p=>q>1?mn+(clamp(p,1,q)-1)/(q-1)*(mx-mn):mn;const auto=at(op(f,f.subj)),u=f.custom?N(f.cv):auto;sU+=u;sx+=at(op(f,f.max));sn+=at(op(f,f.min));smn+=mn;smx+=mx;return{mn,mx,u,auto};});
   sU=r3(sU);
-  const rate=r2((sg.mode==='contract'?(sg.contractUnit==='month'?(N(sg.area)>0?N(sg.manual)/N(sg.area):0):sg.contractUnit==='year'?(N(sg.area)>0?N(sg.manual)/12/N(sg.area):0):N(sg.manual)):sg.mode==='manual'?N(sg.manual):cm*sU)*pr('rent'));
+  let pairs=null;
+  if(sg.mode==='pairs'){const dC=cmax-cmin;const pcs=v.map(x=>{const parts=sg.feats.map(f=>{const q=sc(f).length;if(q<2)return 0;const ps=op(f,f.subj),pm=op(f,(x.c.fs&&x.c.fs[f.id]!=null)?x.c.fs[f.id]:f.subj);return r2(dC*N(f.w)/100*(ps-pm)/(q-1));});const tot=r2(parts.reduce((a,b)=>a+b,0));return{parts,tot,res:r2(x.adj+tot)};});pairs={dC,pcs,mean:pcs.length?r2(pcs.reduce((a,b)=>a+b.res,0)/pcs.length):0};}
+  const rate=r2((sg.mode==='contract'?(sg.contractUnit==='month'?(N(sg.area)>0?N(sg.manual)/N(sg.area):0):sg.contractUnit==='year'?(N(sg.area)>0?N(sg.manual)/12/N(sg.area):0):N(sg.manual)):sg.mode==='manual'?N(sg.manual):sg.mode==='pairs'?pairs.mean:cm*sU)*pr('rent'));
   const a=N(sg.area),pdb=r0(a*rate*12),edb=r0(pdb*(N(sg.eff)||0));
   PDB+=pdb;EDB+=edb;area+=a;
   out.segs.push({rows,n,cmin,cmax,cm,iMin,iMax,uMin,uMax,fs,sU,sx,sn,sw,smn,smx,rate,pdb,edb,
-   cx:cm*sx,cn:cm*sn,mn:N(sg.mktMin),mx:N(sg.mktMax)});
+   cx:cm*sx,cn:cm*sn,mn:N(sg.mktMin),mx:N(sg.mktMax),pairs});
   if(n<3)ck('err',`${nm}: baza czynszów ma ${n} poz. – minimum to 3 nieruchomości podobne.`);
   else if(n<10)ck('warn',`${nm}: ${n} poz. w bazie czynszów. Dla korygowania ceny średniej § 8 ust. 2 wymaga „co najmniej kilkanaście” nieruchomości (stosowane tu analogicznie do stawek czynszu).`);
   else ck('ok',`${nm}: liczba nieruchomości w bazie czynszów (${n}) wystarczająca.`);
@@ -3304,9 +3309,10 @@ function paint(){
   const sg=S.segs[si],ix=r=>r?g.rows.indexOf(r)+1:'–';
   T(`s${si}st`,[['Cmin',F(g.cmin)+' (poz. '+ix(g.iMin)+')'],['Cmax',F(g.cmax)+' (poz. '+ix(g.iMax)+')'],['Cśr',F(g.cm)],['ΔC',F(g.cmax-g.cmin)],['Umin / Umax',F(g.uMin,3)+' / '+F(g.uMax,3)],['Położenie Cśr w [Cmin;Cmax]',g.cmax>g.cmin?F((g.cm-g.cmin)/(g.cmax-g.cmin)*100,1)+'%':'–']].map(x=>`<div class="bg-slate-900 p-3 rounded-lg border border-slate-700"><span class="text-[11px] text-slate-400">${x[0]}</span><p class="text-sm font-bold font-mono text-slate-200 mt-0.5">${x[1]}</p></div>`).join(''));
   g.fs.forEach((q,fi)=>{T(`s${si}f${fi}n`,F(q.mn,4));T(`s${si}f${fi}x`,F(q.mx,4));T(`s${si}f${fi}u`,F(q.auto,4));});
+  if(g.pairs){const pp=g.pairs,vv=g.rows.filter(x=>x.ok);sg.feats.forEach((f,fi)=>T(`s${si}pf${fi}`,F(pp.dC*N(f.w)/100)));pp.pcs.forEach((p,jj)=>{p.parts.forEach((x2,fi)=>T(`s${si}c${jj}f${fi}`,(x2>0?'+':'')+F(x2)));T(`s${si}ca${jj}`,F(vv[jj].adj));T(`s${si}cs${jj}`,(p.tot>0?'+':'')+F(p.tot));T(`s${si}cr${jj}`,F(p.res));});T(`s${si}pfinal`,F(g.rate));}
   T(`s${si}hx`,'Cmax (poz. '+ix(g.iMax)+')');T(`s${si}hn`,'Cmin (poz. '+ix(g.iMin)+')');
   T(`s${si}sum`,`Σ wag: <b>${F(g.sw,0)}%</b> · Σ u_min: ${F(g.smn,4)} · Σ u_max: ${F(g.smx,4)} · Σu_i (z korektami ręcznymi): <b class="text-emerald-400">${F(g.sU,rd3())}</b> · Cena odtworzona dla Cmax: ${F(g.cx)} (rzecz. ${F(g.cmax)}), dla Cmin: ${F(g.cn)} (rzecz. ${F(g.cmin)})`);
-  T(`s${si}res`,`Stawka czynszu W = ${sg.mode==='manual'?'wartość ręczna':sg.mode==='contract'?('stawka z aktualnej umowy najmu'+(sg.contractUnit==='month'?' ('+F(N(sg.manual))+' zł/m-c ÷ '+F(N(sg.area))+' m²)':sg.contractUnit==='year'?' ('+F(N(sg.manual))+' zł/rok ÷ 12 ÷ '+F(N(sg.area))+' m²)':'')):`Cśr × Σu = ${F(g.cm)} × ${F(g.sU,3)}`}${pcorr('rent')} = <b class="text-emerald-400">${F(g.rate)} zł/m²</b> · PDB = ${F(N(sg.area))} × ${F(g.rate)} × 12 = <b>${F(g.pdb,0)} zł</b> · EDB (× ${F(N(sg.eff))}) = <b>${F(g.edb,0)} zł</b>${sg.mode==='contract'?'<br>'+(g.mn>0&&g.mx>=g.mn?(g.rate>=g.mn&&g.rate<=g.mx?'✓ Stawka mieści się':'✖ Stawka NIE mieści się')+' w przedziale stawek rynkowych '+F(g.mn)+' – '+F(g.mx)+' zł/m²'+(g.mx>g.mn?' (położenie w przedziale: '+F((g.rate-g.mn)/(g.mx-g.mn)*100,1)+'%)':''):'⚠️ Podaj przedział stawek rynkowych z operatu'):''}`);
+  T(`s${si}res`,`Stawka czynszu W = ${sg.mode==='manual'?'wartość ręczna':sg.mode==='pairs'?'średnia ze stawek obiektów po korektach (porównywanie parami)':sg.mode==='contract'?('stawka z aktualnej umowy najmu'+(sg.contractUnit==='month'?' ('+F(N(sg.manual))+' zł/m-c ÷ '+F(N(sg.area))+' m²)':sg.contractUnit==='year'?' ('+F(N(sg.manual))+' zł/rok ÷ 12 ÷ '+F(N(sg.area))+' m²)':'')):`Cśr × Σu = ${F(g.cm)} × ${F(g.sU,3)}`}${pcorr('rent')} = <b class="text-emerald-400">${F(g.rate)} zł/m²</b> · PDB = ${F(N(sg.area))} × ${F(g.rate)} × 12 = <b>${F(g.pdb,0)} zł</b> · EDB (× ${F(N(sg.eff))}) = <b>${F(g.edb,0)} zł</b>${sg.mode==='contract'?'<br>'+(g.mn>0&&g.mx>=g.mn?(g.rate>=g.mn&&g.rate<=g.mx?'✓ Stawka mieści się':'✖ Stawka NIE mieści się')+' w przedziale stawek rynkowych '+F(g.mn)+' – '+F(g.mx)+' zł/m²'+(g.mx>g.mn?' (położenie w przedziale: '+F((g.rate-g.mn)/(g.mx-g.mn)*100,1)+'%)':''):'⚠️ Podaj przedział stawek rynkowych z operatu'):''}`);
  });
  t.tx.forEach((x,i)=>{T(`tx${i}m`,EL(S.tp.period,x.m,x.dd));T(`tx${i}c`,F(x.pc));T(`tx${i}r`,x.ri?F(x.ri*100,2)+'%':'–');});
 t.cl.forEach((x,i)=>T('cost'+i,F(x)));
@@ -3323,27 +3329,38 @@ const pcorr=t=>{const p=S.corr.filter(c=>c.type===t).reduce((a,c)=>a*(N(c.v)||1)
 const inp=(p,v,o={})=>o.date?`<input type="date" value="${esc(v)}" onchange="ksp.s('${p}',this.value)" class="${IN} w-28">`:o.n?`<input type="text" value="${v?F(v,o.d??2):''}" placeholder="0" onfocus="this.select()" onblur="formatInputOnBlur(this,${o.d??2})" oninput="ksp.s('${p}',this.value,1)" class="${IN} ${o.w||'w-24'}">`:`<input type="text" value="${esc(v)}" oninput="ksp.s('${p}',this.value)" ${o.ch?`onchange="ksp.s('${p}',this.value,0,1)"`:''} class="${IN} ${o.w||'w-full'}">`;
 const sel=(p,v,o,num,re)=>`<select onchange="ksp.s('${p}',this.value,${num?1:0},${re?1:0})" class="${IN}">${o.map(x=>`<option value="${x[0]}" ${String(x[0])===String(v)?'selected':''}>${esc(x[1])}</option>`).join('')}</select>`;
 const lab=(t,h)=>`<div><label class="block text-xs text-slate-400 mb-1">${t}</label>${h}</div>`;
-const del=(fn,i)=>`<button type="button" onclick="ksp.${fn}(${i})" class="text-rose-400 hover:text-rose-300 font-bold px-2 py-1">✕</button>`;
+const del=(fn,...a)=>`<button type="button" onclick="ksp.${fn}(${a.join(',')})" class="text-rose-400 hover:text-rose-300 font-bold px-2 py-1">✕</button>`;
 const EL=(per,m,dd)=>per==='day'?dd+' dni':per==='year'?F(m/12,2)+' r.':m+' mc';
 const UL=per=>per==='day'?'dni':per==='year'?'lata':'mc';
 const ELV=(per,m,dd)=>per==='day'?dd:per==='year'?m/12:m;
 const trend=(p,t)=>`<div class="flex gap-2">${sel(p+'.type',t.type,[['percent','Procentowy'],['amount','Kwotowy (zł/m²)']],0,1)}${sel(p+'.period',t.period,[['month','miesięczny'],['year','roczny'],['day','dzienny']],0,1)}${t.type==='percent'?sel(p+'.method',t.method||'linear',[['linear','proste: C×(1+r×n)'],['compound','składane: C×(1+r)ⁿ']]):''}${inp(p+'.value',t.value,{n:1,w:'w-20'})}</div>`;
 
+function pairsHtml(sg,si){
+ const P='segs.'+si,cl=sg.comps.map((c,i)=>({c,i})).filter(x=>x.c.sel&&N(x.c.rent)>0&&(x.c.ru==='m2m'||x.c.ru==='m2y'||N(x.c.area)>0));
+ const st=(x,f)=>(x.c.fs&&x.c.fs[f.id]!=null)?x.c.fs[f.id]:f.subj;
+ const feats=sg.feats.map((f,fi)=>{const FP=`${P}.feats.${fi}`,op=sc(f).map((x,j)=>[j+1,x]);
+  return `<tr class="hover:bg-slate-800/50"><td class="p-2">${inp(FP+'.name',f.name,{w:'w-40'})}</td><td class="p-2">${inp(FP+'.w',f.w,{n:1,d:0,w:'w-14'})}</td><td class="p-2">${inp(FP+'.sc',f.sc,{ch:1,w:'w-44'})}</td><td class="p-2 font-mono text-emerald-400" id="s${si}pf${fi}"></td><td class="p-2">${sel(FP+'.subj',f.subj,op,1)}</td>${cl.map((x,j)=>`<td class="p-2 border-l border-slate-700"><select onchange="ksp.setCS(${si},${x.i},${f.id},this.value)" class="${IN}">${op.map(o=>`<option value="${o[0]}" ${o[0]===st(x,f)?'selected':''}>${esc(o[1])}</option>`).join('')}</select></td><td class="p-2 font-mono text-center" id="s${si}c${j}f${fi}"></td>`).join('')}<td class="p-2 text-center">${del('delFeat',si,fi)}</td></tr>`;}).join('');
+ const sumRow=(lbl,id,cls)=>`<tr class="bg-slate-900/70 font-semibold"><td colspan="5" class="p-2 text-right text-slate-300">${lbl}</td>${cl.map((x,j)=>`<td class="p-2 border-l border-slate-700"></td><td class="p-2 font-mono text-center ${cls||''}" id="s${si}${id}${j}"></td>`).join('')}<td></td></tr>`;
+ return `<div class="flex justify-between items-center"><div><h4 class="font-bold text-white">⚖️ Porównywanie parami – cechy i poprawki</h4><p class="text-xs text-slate-400">Zakres cechy = ΔC × waga. Oceń nieruchomość wycenianą i każdy zaznaczony obiekt – za różnicę ocen aplikacja doda lub odejmie część zakresu. Stawka = średnia ze stawek obiektów po poprawkach. Przykład: ΔC = 26,53 zł, waga 50% → zakres 13,27 zł; obiekt o gorszej ocenie o jeden stopień na skali dwustopniowej dostaje +13,27 zł.</p></div><button type="button" onclick="ksp.addFeat(${si})" class="${BTN}">+ Dodaj cechę</button></div>
+ <div class="overflow-x-auto"><table class="w-full text-left text-xs text-slate-300"><thead class="${THEAD}"><tr>${['Cecha rynkowa','Waga (%)','Skala ocen','Zakres [zł/m²]','Wyceniana'].map(h=>`<th class="${TH}">${h}</th>`).join('')}${cl.map(x=>`<th class="${TH} border-l border-slate-700">Obiekt ${x.i+1} – ocena</th><th class="${TH} text-center">korekta [zł/m²]</th>`).join('')}<th class="${TH}"></th></tr></thead><tbody class="divide-y divide-slate-700">${feats}${sumRow('Stawka w obiekcie porównawczym [zł/m²]','ca')}${sumRow('Suma poprawek [zł/m²]','cs')}${sumRow('Stawka po poprawkach [zł/m²]','cr','text-brand-400')}<tr class="bg-slate-900/80"><td colspan="5" class="p-2 text-right font-bold text-white">Określona stawka czynszu [zł/m²]</td><td colspan="${Math.max(1,cl.length*2)+1}" class="p-2 font-mono font-bold text-emerald-400" id="s${si}pfinal"></td></tr></tbody></table></div>${cl.length?'':'<p class="text-xs text-amber-400">Zaznacz w bazie stawek nieruchomości, które mają iść do porównania.</p>'}`;
+}
 function segHtml(sg,si){
  const P='segs.'+si;
- const rows=sg.comps.map((c,i)=>`<tr id="s${si}r${i}" class="hover:bg-slate-800/50"><td class="p-2 text-center"><input type="checkbox" ${c.sel?'checked':''} title="Uwzględnij w statystyce (odznacz transakcje o szczególnych warunkach – § 5 ust. 4–5)" onchange="ksp.s('${P}.comps.${i}.sel',this.checked)" class="w-4 h-4"></td><td class="p-2 font-mono text-slate-500">${i+1}</td><td class="p-2">${inp(`${P}.comps.${i}.name`,c.name)}</td><td class="p-2">${sel(`${P}.comps.${i}.kind`,c.kind,[['offer','oferta'],['contract','umowa']])}</td><td class="p-2">${inp(`${P}.comps.${i}.date`,c.date,{date:1})}</td><td class="p-2">${inp(`${P}.comps.${i}.area`,c.area,{n:1,w:'w-20'})}</td><td class="p-2">${inp(`${P}.comps.${i}.rent`,c.rent,{n:1,w:'w-24'})}</td><td class="p-2 font-mono" id="s${si}r${i}u"></td><td class="p-2 font-mono" id="s${si}r${i}m"></td><td class="p-2 font-mono text-brand-400 font-semibold" id="s${si}r${i}a"></td><td class="p-2 text-center">${del(`delComp(${si},`,i)}</td></tr>`).join('');
+ const rows=sg.comps.map((c,i)=>`<tr id="s${si}r${i}" class="hover:bg-slate-800/50"><td class="p-2 text-center"><input type="checkbox" ${c.sel?'checked':''} title="Uwzględnij w statystyce (odznacz transakcje o szczególnych warunkach – § 5 ust. 4–5)" onchange="ksp.s('${P}.comps.${i}.sel',this.checked,0,${sg.mode==='pairs'?1:0})" class="w-4 h-4"></td><td class="p-2 font-mono text-slate-500">${i+1}</td><td class="p-2">${inp(`${P}.comps.${i}.name`,c.name)}</td><td class="p-2">${sel(`${P}.comps.${i}.kind`,c.kind,[['offer','oferta'],['contract','umowa']])}</td><td class="p-2">${inp(`${P}.comps.${i}.date`,c.date,{date:1})}</td><td class="p-2">${inp(`${P}.comps.${i}.area`,c.area,{n:1,w:'w-20'})}</td><td class="p-2"><div class="flex flex-col gap-1">${inp(`${P}.comps.${i}.rent`,c.rent,{n:1,w:'w-24'})}${sel(`${P}.comps.${i}.ru`,c.ru||'total',[['total','zł / mies. (całość)'],['m2m','zł/m² / mies.'],['m2y','zł/m² / rok'],['totalY','zł / rok (całość)']])}</div></td><td class="p-2 font-mono" id="s${si}r${i}u"></td><td class="p-2 font-mono" id="s${si}r${i}m"></td><td class="p-2 font-mono text-brand-400 font-semibold" id="s${si}r${i}a"></td><td class="p-2 text-center">${del('delComp',si,i)}</td></tr>`).join('');
  const feats=sg.feats.map((f,fi)=>{const L=sc(f),FP=`${P}.feats.${fi}`,op=L.map((x,j)=>[j+1,x]);
-  return `<tr class="hover:bg-slate-800/50"><td class="p-2">${inp(FP+'.name',f.name)}</td><td class="p-2">${inp(FP+'.w',f.w,{n:1,d:0,w:'w-14'})}</td><td class="p-2">${inp(FP+'.sc',f.sc,{ch:1})}</td><td class="p-2">${sel(FP+'.subj',f.subj,op,1)}</td><td class="p-2">${sel(FP+'.max',f.max,op,1)}</td><td class="p-2">${sel(FP+'.min',f.min,op,1)}</td><td class="p-2 font-mono text-center" id="s${si}f${fi}n"></td><td class="p-2 font-mono text-center" id="s${si}f${fi}x"></td><td class="p-2 text-center">${f.custom?`${inp(FP+'.cv',f.cv,{n:1,d:4,w:'w-20'})}<button type="button" title="Przywróć automat" onclick="ksp.tog(${si},${fi})" class="text-xs p-1">🔄</button>`:`<span class="font-mono font-bold text-emerald-400" id="s${si}f${fi}u"></span><button type="button" title="Nadpisz u_i ręcznie" onclick="ksp.tog(${si},${fi})" class="text-xs p-1">✏️</button>`}</td><td class="p-2 text-center">${del(`delFeat(${si},`,fi)}</td></tr>`;}).join('');
+  return `<tr class="hover:bg-slate-800/50"><td class="p-2">${inp(FP+'.name',f.name)}</td><td class="p-2">${inp(FP+'.w',f.w,{n:1,d:0,w:'w-14'})}</td><td class="p-2">${inp(FP+'.sc',f.sc,{ch:1})}</td><td class="p-2">${sel(FP+'.subj',f.subj,op,1)}</td><td class="p-2">${sel(FP+'.max',f.max,op,1)}</td><td class="p-2">${sel(FP+'.min',f.min,op,1)}</td><td class="p-2 font-mono text-center" id="s${si}f${fi}n"></td><td class="p-2 font-mono text-center" id="s${si}f${fi}x"></td><td class="p-2 text-center">${f.custom?`${inp(FP+'.cv',f.cv,{n:1,d:4,w:'w-20'})}<button type="button" title="Przywróć automat" onclick="ksp.tog(${si},${fi})" class="text-xs p-1">🔄</button>`:`<span class="font-mono font-bold text-emerald-400" id="s${si}f${fi}u"></span><button type="button" title="Nadpisz u_i ręcznie" onclick="ksp.tog(${si},${fi})" class="text-xs p-1">✏️</button>`}</td><td class="p-2 text-center">${del('delFeat',si,fi)}</td></tr>`;}).join('');
  return `<div class="${CARD} space-y-4"><div class="flex flex-wrap items-end gap-3 border-b border-slate-700 pb-3">
  <div class="flex-1 min-w-[220px]">${lab('Segment (rodzaj powierzchni najmu)',inp(P+'.name',sg.name))}</div>
  ${lab('Powierzchnia [m²]',inp(P+'.area',sg.area,{n:1}))}${lab('Wskaźnik wykorzystania (0–1)',inp(P+'.eff',sg.eff,{n:1,w:'w-20'}))}${lab('Korekta ofert k',inp(P+'.offerK',sg.offerK,{n:1,w:'w-20'}))}
- ${lab('Stawka czynszu',sel(P+'.mode',sg.mode,[['features','Korygowanie stawki średniej'],['contract','Stawka z aktualnej umowy najmu'],['manual','Wpisana ręcznie']],0,1))}
+ ${lab('Stawka czynszu',sel(P+'.mode',sg.mode,[['features','Korygowanie stawki średniej'],['pairs','Porównywanie parami'],['contract','Stawka z aktualnej umowy najmu'],['manual','Wpisana ręcznie']],0,1))}
+ ${sg.mode==='features'||sg.mode==='pairs'?lab('Kolejność ocen w skali',sel(P+'.order',sg.order||'worst',[['best','od najlepszej do najgorszej'],['worst','od najgorszej do najlepszej']],0,1)):''}
  ${sg.mode==='manual'||sg.mode==='contract'?(sg.mode==='contract'?lab('Sposób podania stawki z umowy',sel(P+'.contractUnit',sg.contractUnit||'m2m',[['m2m','miesięczna [zł/m²]'],['month','miesięczna za całość [zł]'],['year','roczna za całość [zł]']],0,1))+lab('Stawka z umowy ['+({m2m:'zł/m²/m-c',month:'zł/m-c',year:'zł/rok'}[sg.contractUnit||'m2m'])+']',inp(P+'.manual',sg.manual,{n:1})):lab('Stawka [zł/m²/m-c]',inp(P+'.manual',sg.manual,{n:1}))):''}${sg.mode==='contract'?lab('Stawki rynkowe – min [zł/m²]',inp(P+'.mktMin',sg.mktMin,{n:1,w:'w-20'}))+lab('max [zł/m²]',inp(P+'.mktMax',sg.mktMax,{n:1,w:'w-20'})):''}
  ${S.segs.length>1?del('delSeg',si):''}</div>
- ${sg.mode==='contract'?'':`<div class="flex justify-between items-center"><div><h4 class="font-bold text-white">🏢 Baza stawek czynszu</h4><p class="text-xs text-slate-400">Czynsz 1 m² × k (tylko oferty) → korekta o czas wg trendu czynszów. Nieodznaczone pozycje są pomijane w statystyce.</p></div><button type="button" onclick="ksp.addComp(${si})" class="${BTN}">+ Dodaj nieruchomość podobną</button></div>
- <div class="overflow-x-auto max-h-96 overflow-y-auto"><table class="w-full text-left text-xs text-slate-300"><thead class="${THEAD}"><tr>${['Uwzgl.','L.p.','Lokalizacja / opis','Rodzaj','Data','Pow. (m²)','Czynsz ogółem (zł)','Czynsz 1 m²','Upływ ['+UL(S.tr.period)+']','Czynsz skoryg. 1 m²',''].map(h=>`<th class="${TH}">${h}</th>`).join('')}</tr></thead><tbody class="divide-y divide-slate-700">${rows}</tbody></table></div>
+ ${sg.mode==='contract'?'':`<div class="flex justify-between items-center"><div><h4 class="font-bold text-white">🏢 Baza stawek czynszu</h4><p class="text-xs text-slate-400">Czynsz 1 m² × k (tylko oferty) → korekta o czas wg trendu czynszów. ${sg.mode==='pairs'?'Min, max i różnica cen (ΔC) liczą się z całej bazy. Do porównania parami idą tylko zaznaczone pozycje.':'Nieodznaczone pozycje są pomijane w statystyce.'}</p></div><button type="button" onclick="ksp.addComp(${si})" class="${BTN}">+ Dodaj nieruchomość podobną</button></div>
+ <div class="overflow-x-auto max-h-96 overflow-y-auto"><table class="w-full text-left text-xs text-slate-300"><thead class="${THEAD}"><tr>${['Uwzgl.','L.p.','Lokalizacja / opis','Rodzaj','Data','Pow. (m²)','Czynsz (wpisz i wybierz jednostkę)','Czynsz 1 m²','Upływ ['+UL(S.tr.period)+']','Czynsz skoryg. 1 m²',''].map(h=>`<th class="${TH}">${h}</th>`).join('')}</tr></thead><tbody class="divide-y divide-slate-700">${rows}</tbody></table></div>
  <div class="grid grid-cols-2 md:grid-cols-6 gap-3" id="s${si}st"></div>`}
- ${sg.mode==='features'?`<div class="flex justify-between items-center"><div><h4 class="font-bold text-white">⚙️ Cechy rynkowe i współczynniki korygujące (metoda korygowania ceny średniej)</h4><p class="text-xs text-slate-400">Skala ocen od najgorszej do najlepszej (przecinki). u_min = waga × Cmin/Cśr, u_max = waga × Cmax/Cśr; u_i – interpolacja wg oceny. Oceń nieruchomość wycenianą oraz nieruchomości o Cmax i Cmin.</p></div><button type="button" onclick="ksp.addFeat(${si})" class="${BTN}">+ Dodaj cechę</button></div>
+ ${sg.mode==='pairs'?pairsHtml(sg,si):''}
+ ${sg.mode==='features'?`<div class="flex justify-between items-center"><div><h4 class="font-bold text-white">⚙️ Cechy rynkowe i współczynniki korygujące (metoda korygowania ceny średniej)</h4><p class="text-xs text-slate-400">Skala ocen w kolejności wybranej wyżej (oceny po przecinku). u_min = waga × Cmin/Cśr, u_max = waga × Cmax/Cśr; u_i – interpolacja wg oceny. Oceń nieruchomość wycenianą oraz nieruchomości o Cmax i Cmin.</p></div><button type="button" onclick="ksp.addFeat(${si})" class="${BTN}">+ Dodaj cechę</button></div>
  <div class="overflow-x-auto"><table class="w-full text-left text-xs text-slate-300"><thead class="${THEAD}"><tr>${['Cecha rynkowa','Waga (%)','Skala ocen'].map(h=>`<th class="${TH}">${h}</th>`).join('')}<th class="${TH}">Wyceniana</th><th class="${TH}" id="s${si}hx">Cmax</th><th class="${TH}" id="s${si}hn">Cmin</th><th class="${TH} text-center">u_min</th><th class="${TH} text-center">u_max</th><th class="${TH} text-center">u_i</th><th class="${TH}"></th></tr></thead><tbody class="divide-y divide-slate-700">${feats}</tbody></table></div>
  <div class="bg-slate-900/80 p-3 rounded-lg border border-slate-700 text-xs text-slate-400" id="s${si}sum"></div>`:''}
  <div class="bg-slate-900 p-3 rounded-lg border border-brand-500/40 text-sm text-slate-200" id="s${si}res"></div></div>`;
@@ -3378,14 +3395,15 @@ function s(p,v,isNum,re){const a=p.split('.');let o=S;for(let i=0;i<a.length-1;i
 const mut=(f)=>(...a)=>{f(...a);render();};
 const api={s,
  addSeg:mut(()=>S.segs.push(mkSeg())),delSeg:mut(i=>S.segs.splice(i,1)),
- addComp:mut(i=>S.segs[i].comps.push({sel:true,name:'',kind:'offer',date:'',area:0,rent:0})),delComp:mut((i,j)=>S.segs[i].comps.splice(j,1)),
+ addComp:mut(i=>S.segs[i].comps.push({sel:S.segs[i].mode!=='pairs',name:'',kind:'offer',date:'',area:0,rent:0,ru:'total'})),delComp:mut((i,j)=>S.segs[i].comps.splice(j,1)),
+ setCS:(si,ci,fid,v)=>{const c=S.segs[si].comps[ci];c.fs=c.fs||{};c.fs[fid]=Number(v);paint();},
  addFeat:mut(i=>S.segs[i].feats.push(ft('Nowa cecha',0,'niska, średnia, wysoka',2,3,1))),delFeat:mut((i,j)=>S.segs[i].feats.splice(j,1)),
  tog:mut((i,j)=>{const f=S.segs[i].feats[j];f.custom=!f.custom;if(f.custom)f.cv=LAST?LAST.segs[i].fs[j].auto:0;}),
  addCorr:mut(()=>S.corr.push({name:'Korekta '+(S.corr.length+1),type:'rent',v:1})),delCorr:mut(i=>S.corr.splice(i,1)),
  addCost:mut(()=>S.costs.push({name:'Nowa pozycja',basis:'amt',v:0,own:100,src:'market'})),delCost:mut(i=>S.costs.splice(i,1)),
  addTx:mut(()=>S.tx.push({sel:true,name:'',date:'',area:0,price:0,inc:0})),delTx:mut(i=>S.tx.splice(i,1)),
  clearData:()=>{S=def();render();},
- importState:st=>{S=Object.assign(def(),st);render();},
+ importState:st=>{S=Object.assign(def(),st);let mx=0;S.segs.forEach(sg=>(sg.feats||[]).forEach(f=>{if(f.id>mx)mx=f.id;}));FID=Math.max(FID,mx+1);S.segs.forEach(sg=>(sg.feats||[]).forEach(f=>{if(!f.id)f.id=FID++;}));render();},
  async exportXls(){
   if(typeof ExcelJS==='undefined'){alert('Nie udało się załadować modułu Excel (ExcelJS). Sprawdź połączenie z internetem.');return;}
   try{
@@ -3409,10 +3427,13 @@ const api={s,
    kv('Data wyceny',S.date||'—');kv('Trend czynszów',`${TY[S.tr.type]}, ${PE[S.tr.period]}: ${F(N(S.tr.value),2)}${S.tr.type==='percent'?(S.tr.method==='compound'?', naliczanie składane':', naliczanie proste'):''}`);kv('Trend cen transakcyjnych',`${TY[S.tp.type]}, ${PE[S.tp.period]}: ${F(N(S.tp.value),2)}${S.tp.type==='percent'?(S.tp.method==='compound'?', naliczanie składane':', naliczanie proste'):''}`);kv('Data eksportu',new Date().toLocaleDateString('pl-PL'));gap();
    o.segs.forEach((g,i)=>{const sg=S.segs[i];
     sub(`2.${i+1}. Segment: ${sg.name||'(bez nazwy)'}`);
-    kv('Powierzchnia [m²]',N(sg.area),M);kv('Wskaźnik wykorzystania',N(sg.eff),'0.00');kv('Korekta ofert k',N(sg.offerK)||1,'0.00');kv('Sposób wyznaczenia stawki',sg.mode==='manual'?'wpisana ręcznie':sg.mode==='contract'?'stawka z aktualnej umowy najmu':'korygowanie stawki średniej');if(sg.mode==='contract'){kv('Stawka z umowy – sposób podania',{month:'miesięczna za całość [zł]',year:'roczna za całość [zł]'}[sg.contractUnit]||'miesięczna [zł/m²]');kv('Stawka z umowy – wartość',N(sg.manual),M);kv('Stawki rynkowe – min [zł/m²]',N(sg.mktMin),M);kv('Stawki rynkowe – max [zł/m²]',N(sg.mktMax),M);}gap();
+    kv('Powierzchnia [m²]',N(sg.area),M);kv('Wskaźnik wykorzystania',N(sg.eff),'0.00');kv('Korekta ofert k',N(sg.offerK)||1,'0.00');kv('Sposób wyznaczenia stawki',sg.mode==='manual'?'wpisana ręcznie':sg.mode==='contract'?'stawka z aktualnej umowy najmu':sg.mode==='pairs'?'porównywanie parami':'korygowanie stawki średniej');if(sg.mode==='contract'){kv('Stawka z umowy – sposób podania',{month:'miesięczna za całość [zł]',year:'roczna za całość [zł]'}[sg.contractUnit]||'miesięczna [zł/m²]');kv('Stawka z umowy – wartość',N(sg.manual),M);kv('Stawki rynkowe – min [zł/m²]',N(sg.mktMin),M);kv('Stawki rynkowe – max [zł/m²]',N(sg.mktMax),M);}gap();
     tbl(['Lp.','Lokalizacja / opis','Rodzaj','Data','Pow. [m²]','Czynsz ogółem [zł]','Czynsz 1 m² [zł]','Upływ ['+UL(S.tr.period)+']','Czynsz skoryg. 1 m² [zł]','Uwzgl.'],
-     g.rows.map((x,j)=>[j+1,x.c.name,x.c.kind==='offer'?'oferta':'umowa',x.c.date||'',N(x.c.area),N(x.c.rent),x.u,ELV(S.tr.period,x.m,x.dd),x.adj,x.ok?'tak':'nie']),[0,0,0,0,M,M,M,0,M,0]);gap();
+     g.rows.map((x,j)=>[j+1,x.c.name,(x.c.kind==='offer'?'oferta':'umowa')+' · '+({total:'zł/mies.',m2m:'zł/m²/mies.',m2y:'zł/m²/rok',totalY:'zł/rok'}[x.c.ru||'total']),x.c.date||'',N(x.c.area),N(x.c.rent),x.u,ELV(S.tr.period,x.m,x.dd),x.adj,x.ok?'tak':'nie']),[0,0,0,0,M,M,M,0,M,0]);gap();
     kv('Cmin [zł/m²]',g.cmin,M);kv('Cmax [zł/m²]',g.cmax,M);kv('Cśr [zł/m²]',g.cm,M);kv('ΔC [zł/m²]',g.cmax-g.cmin,M);kv('Umin / Umax',`${F(g.uMin,3)} / ${F(g.uMax,3)}`);gap();
+    if(sg.mode==='pairs'&&g.pairs){const cl=g.rows.filter(x=>x.ok),hd=['Lp.','Cecha rynkowa','Waga [%]','Skala ocen','Zakres [zł/m²]','Wyceniana'];cl.forEach(x=>{const n=g.rows.indexOf(x)+1;hd.push('Obiekt '+n+' – ocena','Obiekt '+n+' – korekta [zł/m²]');});
+     tbl(hd,sg.feats.map((f,j)=>{const row=[j+1,f.name,N(f.w),f.sc,g.pairs.dC*N(f.w)/100,sc(f)[f.subj-1]||''];cl.forEach((x,jj)=>row.push(sc(f)[((x.c.fs&&x.c.fs[f.id]!=null)?x.c.fs[f.id]:f.subj)-1]||'',g.pairs.pcs[jj].parts[j]));return row;}),[0,0,'0',0,M,0]);
+     tbl(['Lp.','Obiekt','Stawka przed korektą [zł/m²]','Suma poprawek [zł/m²]','Stawka po poprawkach [zł/m²]'],cl.map((x,jj)=>[jj+1,'Obiekt '+(g.rows.indexOf(x)+1),x.adj,g.pairs.pcs[jj].tot,g.pairs.pcs[jj].res]),[0,0,M,M,M]);gap();}
     if(sg.mode==='features'&&sg.feats.length){
      tbl(['Lp.','Cecha rynkowa','Waga [%]','Skala ocen','Ocena wyceniana','u_min','u_max','u_i'],sg.feats.map((f,j)=>[j+1,f.name,N(f.w),f.sc,sc(f)[f.subj-1]||'',g.fs[j].mn,g.fs[j].mx,g.fs[j].u]),[0,0,'0',0,0,U,U,U]);
      kv('Σ u_i',g.sU,U);gap();}
@@ -3477,6 +3498,7 @@ window.ksp=ksp;
   return _im(file);
  };
 })();
+
 
 </script>
 <script id="ctl-integrated-script">
